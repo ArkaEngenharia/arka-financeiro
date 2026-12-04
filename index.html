@@ -80,6 +80,7 @@
       font-weight: 700;
       cursor: pointer;
     }
+    .pin-btn:disabled { opacity: 0.65; cursor: default; }
 
     #appContent { display: none; }
 
@@ -692,9 +693,6 @@
 </div>
 
 <script>
-  // >>> ALTERE AQUI O PIN DE 4 DÍGITOS <<<
-  const PIN_ACESSO = '1051';
-
   const API_URL = 'https://script.google.com/macros/s/AKfycbxNBF5yj2JmfvS16w1kkRoVdiWQ7zQqrDavEl0NpVYTU0L9zvrfwI2Mb8L6hldMHSyfdw/exec';
 
   const ORDEM_CATEGORIAS = ['Ganhos', 'Generosidade', 'Investimento', 'Despesas Fixas', 'Despesas Variáveis'];
@@ -712,6 +710,7 @@
     'Investimento': 'Investido'
   };
 
+  let pinAtual = sessionStorage.getItem('arka_pin') || '';
   let dadosGlobais = [];
   let abaAtual = 'Pendentes';
   let itemParaAnexo = null;
@@ -729,22 +728,45 @@
     if (input.value.length === 4) validarPin();
   }
 
-  function validarPin() {
+  async function validarPin() {
     const input = document.getElementById('pinInput');
-    if (input.value === PIN_ACESSO) {
-      sessionStorage.setItem('arka_pin_ok', '1');
-      desbloquearApp();
-    } else {
-      document.getElementById('pinErro').textContent = 'PIN incorreto. Tente novamente.';
-      input.value = '';
-      input.focus();
+    const pinDigitado = input.value.trim();
+    if (pinDigitado.length < 4) return;
+
+    const btn = document.querySelector('.pin-btn');
+    btn.disabled = true;
+    btn.textContent = 'Verificando...';
+    document.getElementById('pinErro').textContent = '';
+
+    try {
+      const res = await fetch(`${API_URL}?pin=${encodeURIComponent(pinDigitado)}`);
+      const data = await res.json();
+      if (!data.ok) {
+        document.getElementById('pinErro').textContent = data.erro || 'PIN incorreto.';
+        input.value = '';
+        input.focus();
+        return;
+      }
+      pinAtual = pinDigitado;
+      sessionStorage.setItem('arka_pin', pinAtual);
+      aplicarDados(data);
+      document.getElementById('pinScreen').style.display = 'none';
+      document.getElementById('appContent').style.display = 'block';
+    } catch (err) {
+      document.getElementById('pinErro').textContent = 'Erro de conexão. Tente novamente.';
+    } finally {
+      btn.disabled = false;
+      btn.textContent = 'Entrar';
     }
   }
 
-  function desbloquearApp() {
-    document.getElementById('pinScreen').style.display = 'none';
-    document.getElementById('appContent').style.display = 'block';
-    carregar();
+  function aplicarDados(data, mesPreferido) {
+    dadosGlobais = data.itens || [];
+    const sel = document.getElementById('filtroMes');
+    const valorAtual = mesPreferido || sel.value || data.mesAtual;
+    sel.innerHTML = data.meses.map(m => `<option value="${m}" ${m === valorAtual ? 'selected' : ''}>${m}</option>`).join('');
+    document.getElementById('loading').style.display = 'none';
+    renderizar();
   }
 
   function fmt(v) {
@@ -794,24 +816,29 @@
     const res = await fetch(API_URL, {
       method: 'POST',
       headers: { 'Content-Type': 'text/plain;charset=utf-8' },
-      body: JSON.stringify(payload)
+      body: JSON.stringify({ ...payload, pin: pinAtual })
     });
-    return res.json();
+    const data = await res.json();
+    if (data.authErro) {
+      sessionStorage.removeItem('arka_pin');
+      location.reload();
+      throw new Error('Sessão expirada.');
+    }
+    return data;
   }
 
   async function carregar(mesPreferido) {
     document.getElementById('loading').style.display = 'block';
     try {
-      const res = await fetch(API_URL);
+      const res = await fetch(`${API_URL}?pin=${encodeURIComponent(pinAtual)}`);
       const data = await res.json();
+      if (data.authErro) {
+        sessionStorage.removeItem('arka_pin');
+        location.reload();
+        return;
+      }
       if (!data.ok) throw new Error(data.erro || 'Falha ao carregar.');
-
-      dadosGlobais = data.itens || [];
-      const sel = document.getElementById('filtroMes');
-      const valorAtual = mesPreferido || sel.value || data.mesAtual;
-      sel.innerHTML = data.meses.map(m => `<option value="${m}" ${m === valorAtual ? 'selected' : ''}>${m}</option>`).join('');
-      document.getElementById('loading').style.display = 'none';
-      renderizar();
+      aplicarDados(data, mesPreferido);
     } catch (err) {
       document.getElementById('loading').textContent = 'Erro ao conectar na planilha: ' + err.message;
     }
@@ -1454,8 +1481,10 @@
     }
   }
 
-  if (sessionStorage.getItem('arka_pin_ok') === '1') {
-    desbloquearApp();
+  if (pinAtual) {
+    document.getElementById('pinScreen').style.display = 'none';
+    document.getElementById('appContent').style.display = 'block';
+    carregar();
   } else {
     document.getElementById('pinInput').focus();
   }
