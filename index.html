@@ -694,6 +694,7 @@
 
 <script>
   const API_URL = 'https://script.google.com/macros/s/AKfycbxNBF5yj2JmfvS16w1kkRoVdiWQ7zQqrDavEl0NpVYTU0L9zvrfwI2Mb8L6hldMHSyfdw/exec';
+  const CACHE_KEY = 'arka_financeiro_cache_v1';
 
   const ORDEM_CATEGORIAS = ['Ganhos', 'Generosidade', 'Investimento', 'Despesas Fixas', 'Despesas Variáveis'];
   const CAT_ESTILO = {
@@ -712,9 +713,30 @@
 
   let pinAtual = sessionStorage.getItem('arka_pin') || '';
   let dadosGlobais = [];
+  let mesesGlobais = [];
   let abaAtual = 'Pendentes';
   let itemParaAnexo = null;
   let editandoId = null;
+
+  function salvarCache() {
+    try {
+      const mes = document.getElementById('filtroMes').value;
+      localStorage.setItem(CACHE_KEY, JSON.stringify({
+        itens: dadosGlobais,
+        meses: mesesGlobais,
+        mesSelecionado: mes
+      }));
+    } catch (e) {}
+  }
+
+  function lerCache() {
+    try {
+      const raw = localStorage.getItem(CACHE_KEY);
+      return raw ? JSON.parse(raw) : null;
+    } catch (e) {
+      return null;
+    }
+  }
 
   function obterRotuloBaixa(item) {
     if (!item) return 'Pagar';
@@ -762,10 +784,13 @@
 
   function aplicarDados(data, mesPreferido) {
     dadosGlobais = data.itens || [];
+    mesesGlobais = data.meses || [data.mesAtual];
     const sel = document.getElementById('filtroMes');
     const valorAtual = mesPreferido || sel.value || data.mesAtual;
-    sel.innerHTML = data.meses.map(m => `<option value="${m}" ${m === valorAtual ? 'selected' : ''}>${m}</option>`).join('');
+    if (valorAtual && !mesesGlobais.includes(valorAtual)) mesesGlobais.push(valorAtual);
+    sel.innerHTML = mesesGlobais.map(m => `<option value="${m}" ${m === valorAtual ? 'selected' : ''}>${m}</option>`).join('');
     document.getElementById('loading').style.display = 'none';
+    salvarCache();
     renderizar();
   }
 
@@ -777,7 +802,8 @@
     const t = document.getElementById('toast');
     t.textContent = msg;
     t.classList.add('show');
-    setTimeout(() => t.classList.remove('show'), 2800);
+    clearTimeout(mostrarToast._timer);
+    mostrarToast._timer = setTimeout(() => t.classList.remove('show'), 2400);
   }
 
   function abrirDialogo({ titulo, mensagem, comInput = false, valorInput = '', textoBotao = 'Confirmar', perigo = false, onConfirm }) {
@@ -827,8 +853,10 @@
     return data;
   }
 
-  async function carregar(mesPreferido) {
-    document.getElementById('loading').style.display = 'block';
+  async function carregar(mesPreferido, silencioso = false) {
+    if (!silencioso && !dadosGlobais.length) {
+      document.getElementById('loading').style.display = 'block';
+    }
     try {
       const res = await fetch(`${API_URL}?pin=${encodeURIComponent(pinAtual)}`);
       const data = await res.json();
@@ -840,7 +868,11 @@
       if (!data.ok) throw new Error(data.erro || 'Falha ao carregar.');
       aplicarDados(data, mesPreferido);
     } catch (err) {
-      document.getElementById('loading').textContent = 'Erro ao conectar na planilha: ' + err.message;
+      if (!dadosGlobais.length) {
+        document.getElementById('loading').textContent = 'Erro ao conectar na planilha: ' + err.message;
+      } else {
+        mostrarToast('Sem conexão para sincronizar agora.');
+      }
     }
   }
 
@@ -854,6 +886,7 @@
 
   function renderizar() {
     const mes = document.getElementById('filtroMes').value;
+    salvarCache();
     const doMes = dadosGlobais.filter(i => i.mes === mes);
 
     const entradas = doMes.filter(i => i.tipo === 'Entrada').reduce((s, i) => s + i.valor, 0);
@@ -939,7 +972,7 @@
             : '';
           const textoBotao = '✓ ' + obterRotuloBaixa(i);
           const acaoPrincipal = !isPago
-            ? `<button class="btn-check" onclick="darBaixa('${i.id}', this)">${textoBotao}</button>`
+            ? `<button class="btn-check" onclick="darBaixa('${i.id}')">${textoBotao}</button>`
             : `<button class="btn-undo" onclick="desfazerPago('${i.id}')">↩ Pendente</button>`;
 
           html += `
@@ -1024,31 +1057,41 @@
     const descEl = document.getElementById('desc_' + catId);
     const valEl = document.getElementById('val_' + catId);
     const diaEl = document.getElementById('dia_' + catId);
-    const btn = document.getElementById('btn_' + catId);
 
     const descricao = descEl.value.trim();
     const valor = parseValorBR(valEl.value);
     if (!descricao || isNaN(valor)) return mostrarToast('Preencha descrição e valor válido.');
 
-    btn.disabled = true;
-    btn.textContent = '...';
+    const mes = document.getElementById('filtroMes').value;
+    const tempId = 'TMP-' + Date.now();
+    const novoItem = {
+      id: tempId,
+      mes: mes,
+      tipo: categoria === 'Ganhos' ? 'Entrada' : 'Saída',
+      categoria: categoria,
+      descricao: descricao,
+      dia: diaEl.value.trim() || '?',
+      valor: valor,
+      status: 'Pendente',
+      comprovante: ''
+    };
+
+    descEl.value = '';
+    valEl.value = '';
+    diaEl.value = '';
+    dadosGlobais.push(novoItem);
+    renderizar();
+    mostrarToast('Adicionado em ' + categoria + '!');
+
     try {
-      const dados = {
-        mes: document.getElementById('filtroMes').value,
-        categoria: categoria,
-        descricao: descricao,
-        valor: valor,
-        dia: diaEl.value.trim() || '?',
-        status: 'Pendente'
-      };
-      const res = await postAPI({ acao: 'adicionar', dados });
+      const res = await postAPI({ acao: 'adicionar', dados: novoItem });
       if (!res.ok) throw new Error(res.erro);
-      mostrarToast('Adicionado em ' + categoria + '!');
-      await carregar();
+      novoItem.id = res.id;
+      salvarCache();
     } catch (err) {
+      dadosGlobais = dadosGlobais.filter(i => i.id !== tempId);
+      renderizar();
       mostrarToast('Erro ao salvar: ' + err.message);
-      btn.disabled = false;
-      btn.textContent = 'Salvar';
     }
   }
 
@@ -1065,10 +1108,32 @@
       valorInput: proxMes,
       textoBotao: 'Mover',
       onConfirm: async (destino) => {
-        const res = await postAPI({ acao: 'adiarItem', id, novoMes: destino });
-        if (!res.ok) throw new Error(res.erro);
+        const mesAntigo = item.mes;
+        const descAntiga = item.descricao;
+        const mesCurto = mesAntigo.split('/')[0] || mesAntigo;
+        if (!item.descricao.toLowerCase().includes('(ref.')) {
+          item.descricao = item.descricao + ' (ref. ' + mesCurto + ')';
+        }
+        item.mes = destino;
+        if (!mesesGlobais.includes(destino)) {
+          mesesGlobais.push(destino);
+          document.getElementById('filtroMes').innerHTML = mesesGlobais
+            .map(m => `<option value="${m}" ${m === mesAtual ? 'selected' : ''}>${m}</option>`).join('');
+        }
+        renderizar();
         mostrarToast(`Movido para ${destino}!`);
-        await carregar(mesAtual);
+
+        postAPI({ acao: 'adiarItem', id, novoMes: destino }).then(res => {
+          if (!res.ok) {
+            item.mes = mesAntigo;
+            item.descricao = descAntiga;
+            renderizar();
+            mostrarToast('Erro ao adiar: ' + res.erro);
+          } else {
+            item.descricao = res.descricao || item.descricao;
+            salvarCache();
+          }
+        }).catch(() => mostrarToast('Falha ao sincronizar adiamento.'));
       }
     });
   }
@@ -1086,10 +1151,34 @@
       valorInput: proxMes,
       textoBotao: 'Mover Tudo',
       onConfirm: async (destino) => {
-        const res = await postAPI({ acao: 'moverPendentes', mesOrigem: mesAtual, mesDestino: destino });
-        if (!res.ok) throw new Error(res.erro);
-        mostrarToast(`${res.quantidade} item(ns) movido(s) para ${destino}!`);
-        await carregar(destino);
+        const mesCurto = mesAtual.split('/')[0] || mesAtual;
+        const snapshot = pendentes.map(i => ({ id: i.id, mes: i.mes, descricao: i.descricao }));
+
+        pendentes.forEach(i => {
+          if (!i.descricao.toLowerCase().includes('(ref.')) {
+            i.descricao = i.descricao + ' (ref. ' + mesCurto + ')';
+          }
+          i.mes = destino;
+        });
+
+        if (!mesesGlobais.includes(destino)) mesesGlobais.push(destino);
+        const sel = document.getElementById('filtroMes');
+        sel.innerHTML = mesesGlobais.map(m => `<option value="${m}" ${m === destino ? 'selected' : ''}>${m}</option>`).join('');
+        renderizar();
+        mostrarToast(`${pendentes.length} item(ns) movido(s) para ${destino}!`);
+
+        postAPI({ acao: 'moverPendentes', mesOrigem: mesAtual, mesDestino: destino }).then(res => {
+          if (!res.ok) {
+            snapshot.forEach(s => {
+              const orig = dadosGlobais.find(x => x.id === s.id);
+              if (orig) { orig.mes = s.mes; orig.descricao = s.descricao; }
+            });
+            renderizar();
+            mostrarToast('Erro ao mover: ' + res.erro);
+          } else {
+            salvarCache();
+          }
+        }).catch(() => mostrarToast('Falha ao sincronizar movimentação.'));
       }
     });
   }
@@ -1107,18 +1196,34 @@
       valorInput: proxMes,
       textoBotao: 'Duplicar',
       onConfirm: async (destino) => {
-        const itens = fixas.map(f => ({
+        const novos = fixas.map((f, idx) => ({
+          id: 'TMP-FIX-' + Date.now() + '-' + idx,
           mes: destino,
+          tipo: 'Saída',
           categoria: 'Despesas Fixas',
           descricao: f.descricao,
           valor: f.valor,
           dia: f.dia,
-          status: 'Pendente'
+          status: 'Pendente',
+          comprovante: ''
         }));
-        const res = await postAPI({ acao: 'adicionarLote', itens });
-        if (!res.ok) throw new Error(res.erro);
-        mostrarToast(`${res.quantidade} fixas criadas em ${destino}!`);
-        await carregar(destino);
+
+        dadosGlobais.push(...novos);
+        if (!mesesGlobais.includes(destino)) mesesGlobais.push(destino);
+        const sel = document.getElementById('filtroMes');
+        sel.innerHTML = mesesGlobais.map(m => `<option value="${m}" ${m === destino ? 'selected' : ''}>${m}</option>`).join('');
+        renderizar();
+        mostrarToast(`${novos.length} fixas criadas em ${destino}!`);
+
+        postAPI({ acao: 'adicionarLote', itens: novos }).then(res => {
+          if (!res.ok) throw new Error(res.erro);
+          if (res.itens) {
+            res.itens.forEach((srv, idx) => {
+              if (novos[idx]) novos[idx].id = srv.id;
+            });
+          }
+          salvarCache();
+        }).catch(() => mostrarToast('Falha ao sincronizar fixas.'));
       }
     });
   }
@@ -1133,11 +1238,21 @@
       textoBotao: 'Excluir',
       perigo: true,
       onConfirm: async () => {
-        const res = await postAPI({ acao: 'excluirItem', id });
-        if (!res.ok) throw new Error(res.erro);
-        dadosGlobais = dadosGlobais.filter(i => i.id !== id);
-        mostrarToast('Item excluído!');
+        const idx = dadosGlobais.findIndex(i => i.id === id);
+        const backup = idx > -1 ? dadosGlobais[idx] : null;
+        if (idx > -1) dadosGlobais.splice(idx, 1);
         renderizar();
+        mostrarToast('Item excluído!');
+
+        postAPI({ acao: 'excluirItem', id }).then(res => {
+          if (!res.ok && backup) {
+            dadosGlobais.splice(idx, 0, backup);
+            renderizar();
+            mostrarToast('Erro ao excluir: ' + res.erro);
+          } else {
+            salvarCache();
+          }
+        }).catch(() => mostrarToast('Falha ao sincronizar exclusão.'));
       }
     });
   }
@@ -1152,11 +1267,20 @@
       textoBotao: 'Remover',
       perigo: true,
       onConfirm: async () => {
-        const res = await postAPI({ acao: 'removerComprovante', id });
-        if (!res.ok) throw new Error(res.erro);
+        const urlAntiga = item.comprovante;
         item.comprovante = '';
-        mostrarToast('Comprovante removido!');
         renderizar();
+        mostrarToast('Comprovante removido!');
+
+        postAPI({ acao: 'removerComprovante', id }).then(res => {
+          if (!res.ok) {
+            item.comprovante = urlAntiga;
+            renderizar();
+            mostrarToast('Erro ao remover: ' + res.erro);
+          } else {
+            salvarCache();
+          }
+        }).catch(() => mostrarToast('Falha ao sincronizar remoção.'));
       }
     });
   }
@@ -1170,11 +1294,19 @@
       mensagem: `Voltar "${item.descricao}" para o status Pendente?`,
       textoBotao: 'Confirmar',
       onConfirm: async () => {
-        const res = await postAPI({ acao: 'marcarPendente', id });
-        if (!res.ok) throw new Error(res.erro || 'Erro ao atualizar.');
         item.status = 'Pendente';
-        mostrarToast('Marcado como Pendente!');
         renderizar();
+        mostrarToast('Marcado como Pendente!');
+
+        postAPI({ acao: 'marcarPendente', id }).then(res => {
+          if (!res.ok) {
+            item.status = 'Pago';
+            renderizar();
+            mostrarToast('Erro ao atualizar: ' + res.erro);
+          } else {
+            salvarCache();
+          }
+        }).catch(() => mostrarToast('Falha ao sincronizar status.'));
       }
     });
   }
@@ -1232,33 +1364,39 @@
     const parsed = parseLinhasLote(document.getElementById('lTexto').value);
     if (!parsed.length) return mostrarToast('Use o formato: Descrição - Valor - Dia');
 
-    const btn = document.getElementById('btnSalvarLote');
-    btn.disabled = true;
-    btn.textContent = 'Importando...';
-
     const mes = document.getElementById('lMes').value.trim();
     const categoria = document.getElementById('lCategoria').value;
-    const itens = parsed.map(p => ({
+    const tipo = categoria === 'Ganhos' ? 'Entrada' : 'Saída';
+
+    const novos = parsed.map((p, idx) => ({
+      id: 'TMP-LOT-' + Date.now() + '-' + idx,
       mes,
+      tipo,
       categoria,
       descricao: p.descricao,
       valor: p.valor,
       dia: p.dia,
-      status: 'Pendente'
+      status: 'Pendente',
+      comprovante: ''
     }));
 
-    try {
-      const res = await postAPI({ acao: 'adicionarLote', itens });
+    fecharModal('modalLote');
+    dadosGlobais.push(...novos);
+    if (!mesesGlobais.includes(mes)) mesesGlobais.push(mes);
+    const sel = document.getElementById('filtroMes');
+    sel.innerHTML = mesesGlobais.map(m => `<option value="${m}" ${m === mes ? 'selected' : ''}>${m}</option>`).join('');
+    renderizar();
+    mostrarToast(`${novos.length} itens importados!`);
+
+    postAPI({ acao: 'adicionarLote', itens: novos }).then(res => {
       if (!res.ok) throw new Error(res.erro);
-      fecharModal('modalLote');
-      mostrarToast(`${res.quantidade} itens importados!`);
-      await carregar(mes);
-    } catch (err) {
-      mostrarToast('Erro ao importar: ' + err.message);
-    } finally {
-      btn.disabled = false;
-      btn.textContent = 'Importar Lista';
-    }
+      if (res.itens) {
+        res.itens.forEach((srv, idx) => {
+          if (novos[idx]) novos[idx].id = srv.id;
+        });
+      }
+      salvarCache();
+    }).catch(() => mostrarToast('Falha ao sincronizar lote.'));
   }
 
   function calcularProximoMes(mesStr) {
@@ -1326,23 +1464,24 @@
     mostrarToast('Resumo copiado para o WhatsApp!');
   }
 
-  async function darBaixa(id, btn) {
+  function darBaixa(id) {
     const item = dadosGlobais.find(i => i.id === id);
-    const textoOriginal = btn.textContent;
-    btn.disabled = true;
-    btn.textContent = '...';
-    try {
-      const res = await postAPI({ acao: 'marcarPago', id });
-      if (!res.ok) throw new Error(res.erro || 'Erro ao atualizar.');
-      if (item) item.status = 'Pago';
-      const rotuloToast = (item && ROTULOS_BAIXA[item.categoria]) || (item && item.tipo === 'Entrada' ? 'Recebido' : 'Pago');
-      mostrarToast(`Marcado como ${rotuloToast}!`);
-      renderizar();
-    } catch (err) {
-      mostrarToast('Erro: ' + err.message);
-      btn.disabled = false;
-      btn.textContent = textoOriginal;
-    }
+    if (!item) return;
+
+    item.status = 'Pago';
+    renderizar();
+    const rotuloToast = ROTULOS_BAIXA[item.categoria] || (item.tipo === 'Entrada' ? 'Recebido' : 'Pago');
+    mostrarToast(`Marcado como ${rotuloToast}!`);
+
+    postAPI({ acao: 'marcarPago', id }).then(res => {
+      if (!res.ok) {
+        item.status = 'Pendente';
+        renderizar();
+        mostrarToast('Erro ao atualizar: ' + res.erro);
+      } else {
+        salvarCache();
+      }
+    }).catch(() => mostrarToast('Falha ao sincronizar baixa.'));
   }
 
   function iniciarAnexo(id) {
@@ -1370,6 +1509,7 @@
         if (!res.ok) throw new Error(res.erro);
         const item = dadosGlobais.find(i => i.id === itemParaAnexo.id);
         if (item) item.comprovante = res.url;
+        salvarCache();
         mostrarToast('Comprovante anexado!');
         renderizar();
       } catch (err) {
@@ -1431,60 +1571,82 @@
 
   function salvarLancamento() {
     const descricao = document.getElementById('fDescricao').value.trim();
-    const valor = document.getElementById('fValor').value;
-    if (!descricao || valor === '') return mostrarToast('Preencha descrição e valor.');
+    const valorNum = parseFloat(document.getElementById('fValor').value);
+    if (!descricao || isNaN(valorNum)) return mostrarToast('Preencha descrição e valor.');
 
-    const btn = document.getElementById('btnSalvar');
-    const textoOriginal = btn.textContent;
-    btn.disabled = true;
-    btn.textContent = 'Salvando...';
-
+    const categoria = document.getElementById('fCategoria').value;
     const dados = {
       mes: document.getElementById('fMes').value.trim(),
-      categoria: document.getElementById('fCategoria').value,
+      tipo: categoria === 'Ganhos' ? 'Entrada' : 'Saída',
+      categoria: categoria,
       descricao: descricao,
-      valor: valor,
+      valor: valorNum,
       dia: document.getElementById('fDia').value.trim() || '?',
       status: document.getElementById('fStatus').value
     };
 
-    const acao = editandoId ? 'editarItem' : 'adicionar';
-    if (editandoId) dados.id = editandoId;
+    const file = document.getElementById('fArquivo').files[0];
 
-    const enviar = async () => {
+    const enviar = async (arquivoObj) => {
+      const payloadDados = arquivoObj ? { ...dados, ...arquivoObj } : dados;
+      const acao = editandoId ? 'editarItem' : 'adicionar';
+      if (editandoId) payloadDados.id = editandoId;
+
+      if (!mesesGlobais.includes(dados.mes)) mesesGlobais.push(dados.mes);
+      const sel = document.getElementById('filtroMes');
+      sel.innerHTML = mesesGlobais.map(m => `<option value="${m}" ${m === dados.mes ? 'selected' : ''}>${m}</option>`).join('');
+
+      let alvo = null;
+      if (editandoId) {
+        alvo = dadosGlobais.find(i => i.id === editandoId);
+        if (alvo) Object.assign(alvo, dados);
+      } else {
+        alvo = { id: 'TMP-' + Date.now(), comprovante: '', ...dados };
+        dadosGlobais.push(alvo);
+      }
+
+      fecharModal('modalNovo');
+      renderizar();
+      mostrarToast(editandoId ? 'Lançamento atualizado!' : 'Lançamento salvo!');
+
       try {
-        const res = await postAPI({ acao, dados });
+        const res = await postAPI({ acao, dados: payloadDados });
         if (!res.ok) throw new Error(res.erro);
-        fecharModal('modalNovo');
-        mostrarToast(editandoId ? 'Lançamento atualizado!' : 'Lançamento salvo!');
-        await carregar(dados.mes);
+        if (res.id && alvo) alvo.id = res.id;
+        if (res.comprovante && alvo) alvo.comprovante = res.comprovante;
+        salvarCache();
+        renderizar();
       } catch (err) {
-        mostrarToast('Erro ao salvar: ' + err.message);
-      } finally {
-        btn.disabled = false;
-        btn.textContent = textoOriginal;
+        mostrarToast('Erro ao sincronizar: ' + err.message);
+        carregar(dados.mes, true);
       }
     };
 
-    const file = document.getElementById('fArquivo').files[0];
     if (file) {
       const reader = new FileReader();
       reader.onload = () => {
-        dados.arquivoBase64 = reader.result.split(',')[1];
-        dados.arquivoNome = file.name;
-        dados.arquivoTipo = file.type;
-        enviar();
+        enviar({
+          arquivoBase64: reader.result.split(',')[1],
+          arquivoNome: file.name,
+          arquivoTipo: file.type
+        });
       };
       reader.readAsDataURL(file);
     } else {
-      enviar();
+      enviar(null);
     }
   }
 
   if (pinAtual) {
     document.getElementById('pinScreen').style.display = 'none';
     document.getElementById('appContent').style.display = 'block';
-    carregar();
+    const cached = lerCache();
+    if (cached && cached.itens && cached.itens.length) {
+      aplicarDados(cached, cached.mesSelecionado);
+      carregar(cached.mesSelecionado, true);
+    } else {
+      carregar();
+    }
   } else {
     document.getElementById('pinInput').focus();
   }
