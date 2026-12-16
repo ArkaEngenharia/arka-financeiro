@@ -588,6 +588,7 @@
         <select id="fCategoria">
           <option value="Despesas Fixas">Despesas Fixas (Saída)</option>
           <option value="Despesas Variáveis">Despesas Variáveis (Saída)</option>
+          <option value="Imposto">Imposto (Saída)</option>
           <option value="Ganhos">Ganhos (Entrada)</option>
           <option value="Generosidade">Generosidade (Saída)</option>
           <option value="Investimento">Investimento (Saída)</option>
@@ -641,6 +642,7 @@
           <select id="lCategoria">
             <option value="Despesas Variáveis">Despesas Variáveis</option>
             <option value="Despesas Fixas">Despesas Fixas</option>
+            <option value="Imposto">Imposto</option>
             <option value="Ganhos">Ganhos</option>
             <option value="Generosidade">Generosidade</option>
             <option value="Investimento">Investimento</option>
@@ -696,11 +698,12 @@
   const API_URL = 'https://script.google.com/macros/s/AKfycbxNBF5yj2JmfvS16w1kkRoVdiWQ7zQqrDavEl0NpVYTU0L9zvrfwI2Mb8L6hldMHSyfdw/exec';
   const CACHE_KEY = 'arka_financeiro_cache_v1';
 
-  const ORDEM_CATEGORIAS = ['Ganhos', 'Generosidade', 'Investimento', 'Despesas Fixas', 'Despesas Variáveis'];
+  const ORDEM_CATEGORIAS = ['Ganhos', 'Generosidade', 'Investimento', 'Imposto', 'Despesas Fixas', 'Despesas Variáveis'];
   const CAT_ESTILO = {
     'Ganhos':             { cor: '#15803D', bg: '#F0FDF4', borda: '#BBF7D0', icon: '↗' },
     'Generosidade':       { cor: '#6D28D9', bg: '#F5F3FF', borda: '#DDD6FE', icon: '♥' },
     'Investimento':       { cor: '#0369A1', bg: '#F0F9FF', borda: '#BAE6FD', icon: '★' },
+    'Imposto':            { cor: '#0F766E', bg: '#F0FDFA', borda: '#99F6E4', icon: '%' },
     'Despesas Fixas':     { cor: '#EA580C', bg: '#FFF7ED', borda: '#FED7AA', icon: '🔒' },
     'Despesas Variáveis': { cor: '#DC2626', bg: '#FEF2F2', borda: '#FECACA', icon: '⚡' },
     'Outros':             { cor: '#475569', bg: '#F8FAFC', borda: '#E2E8F0', icon: '•' }
